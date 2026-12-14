@@ -2,6 +2,34 @@
 
 Collects MQTT and Pulsar data and sends it to Azure Monitor so that alerts can monitor the data and alert when needed. Additionally contains two shell script that can be used to query the statistics of all Pulsar topics.
 
+## Transitlog Prometheus metrics
+
+The Java `transitdata-metrics-exporter` can also collect Transitlog PostgreSQL metrics.
+Collection is disabled unless all three environment variables are set:
+
+- `TRANSITLOG_JDBC_URL`: PostgreSQL JDBC URL, for example
+  `jdbc:postgresql://host:5432/database?sslmode=verify-full` (configure the required CA).
+- `TRANSITLOG_DB_USER` and `TRANSITLOG_DB_PASSWORD`: read-only database credentials;
+  provide these through the deployment's secret store, not in the URL or source.
+
+The account needs `SELECT` on the six public event tables and permission to execute
+`monitoring.get_partition_maintenance_status()`. The exporter needs network access
+to the database. Configure one active exporter instance for this collection and
+ensure its existing `/metrics` endpoint is scraped by Azure managed Prometheus.
+Deployment, credentials, database grants and scrape configuration are managed outside
+this repository.
+
+After startup the exporter queries the previous complete UTC hour for all six tables
+about once per hour, and partition status about once per day; failed queries are
+retried every ten minutes. Counts are published only after all six queries succeed.
+The `transitlog_collection_success` and
+`transitlog_collection_last_success_timestamp_seconds` metrics distinguish failures
+and stale results from healthy data. `transitlog_partition_status_rows` reports an
+empty maintenance result. Database errors are logged.
+
+See the dev Transitlog alert deployment instructions in `transitdata-infra` before
+applying the alert rules.
+
 ## Run locally
 
 Have `.env` file at the project directory containing all of the secret values (you can get secrets from a pulsar-proxy VM from pulsar-dev resource group)
