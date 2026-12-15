@@ -20,12 +20,17 @@ Deployment, credentials, database grants and scrape configuration are managed ou
 this repository.
 
 After startup the exporter queries the previous complete UTC hour for all six tables
-about once per hour, and partition status about once per day; failed queries are
-retried every ten minutes. Counts are published only after all six queries succeed.
+about once per hour, and partition status about once per day; failed collections are
+retried no sooner than ten minutes after the attempt finishes. Fixed-delay scheduling
+prevents overlapping or immediate catch-up queries within one exporter process.
+Restarts and multiple exporter instances can still cause extra queries.
+Counts are published only after all six queries succeed.
 The `transitlog_collection_success` and
 `transitlog_collection_last_success_timestamp_seconds` metrics distinguish failures
 and stale results from healthy data. `transitlog_partition_status_rows` reports an
-empty maintenance result. Database errors are logged.
+empty maintenance result. Each expected table has a partition failure metric; a
+missing table or job, inactive job, null status, or status other than `succeeded` is
+unhealthy. Database and collection errors are logged.
 
 See the dev Transitlog alert deployment instructions in `transitdata-infra` before
 applying the alert rules.

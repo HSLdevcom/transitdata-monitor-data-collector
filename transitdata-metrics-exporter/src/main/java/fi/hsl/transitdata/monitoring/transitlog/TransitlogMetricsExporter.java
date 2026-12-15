@@ -32,17 +32,17 @@ public class TransitlogMetricsExporter implements Closeable {
               AND tst < date_trunc('hour', now(), 'UTC')
             """;
     static final String PARTITION_SQL = """
-            SELECT table_name, CASE WHEN status = 'failed' THEN 1 ELSE 0 END AS failed
+            SELECT table_name, jobid, active, status
             FROM monitoring.get_partition_maintenance_status()
             """;
 
     private final DataSource dataSource;
-    private final MeterRegistry registry;
     private final ScheduledExecutorService executor;
     private final AtomicReference<Map<String, Long>> counts = new AtomicReference<>(Map.of());
     private final AtomicReference<Map<String, Integer>> partitions = new AtomicReference<>(Map.of());
     private final AtomicInteger hourlySuccess = new AtomicInteger();
     private final AtomicInteger dailySuccess = new AtomicInteger();
+    private final AtomicInteger partitionStatusRows = new AtomicInteger();
     private final AtomicLong hourlyLastSuccess = new AtomicLong();
     private final AtomicLong dailyLastSuccess = new AtomicLong();
 
@@ -58,20 +58,24 @@ public class TransitlogMetricsExporter implements Closeable {
 
     TransitlogMetricsExporter(DataSource dataSource, MeterRegistry registry, ScheduledExecutorService executor) {
         this.dataSource = dataSource;
-        this.registry = registry;
         this.executor = executor;
         for (var table : TABLES) {
             Gauge.builder("transitlog_previous_hour_rows", counts,
                     value -> value.get().containsKey(table) ? value.get().get(table).doubleValue() : Double.NaN)
                     .tag("table_name", table)
                     .register(registry);
+            Gauge.builder("transitlog_partition_maintenance_failed", partitions,
+                    value -> value.get().containsKey(table) ? value.get().get(table).doubleValue() : Double.NaN)
+                    .tag("table_name", table)
+                    .register(registry);
         }
-        registerCollectionMetrics("hourly", hourlySuccess, hourlyLastSuccess);
-        registerCollectionMetrics("daily", dailySuccess, dailyLastSuccess);
-        Gauge.builder("transitlog_partition_status_rows", partitions, value -> value.get().size()).register(registry);
+        registerCollectionMetrics(registry, "hourly", hourlySuccess, hourlyLastSuccess);
+        registerCollectionMetrics(registry, "daily", dailySuccess, dailyLastSuccess);
+        Gauge.builder("transitlog_partition_status_rows", partitionStatusRows, AtomicInteger::get).register(registry);
     }
 
-    private void registerCollectionMetrics(String kind, AtomicInteger success, AtomicLong lastSuccess) {
+    private void registerCollectionMetrics(MeterRegistry registry, String kind, AtomicInteger success,
+            AtomicLong lastSuccess) {
         Gauge.builder("transitlog_collection_success", success, AtomicInteger::get)
                 .tag("kind", kind)
                 .register(registry);
@@ -81,8 +85,10 @@ public class TransitlogMetricsExporter implements Closeable {
     }
 
     public void start() {
-        executor.scheduleAtFixedRate(() -> collectIfDue(hourlyLastSuccess, 3600, this::collectHourly), 0, 10, MINUTES);
-        executor.scheduleAtFixedRate(() -> collectIfDue(dailyLastSuccess, 86400, this::collectDaily), 0, 10, MINUTES);
+        executor.scheduleWithFixedDelay(() -> collectIfDue(hourlyLastSuccess, 3600, this::collectHourly), 0, 10,
+                MINUTES);
+        executor.scheduleWithFixedDelay(() -> collectIfDue(dailyLastSuccess, 86400, this::collectDaily), 0, 10,
+                MINUTES);
     }
 
     private void collectIfDue(AtomicLong lastSuccess, long intervalSeconds, Runnable collection) {
@@ -110,7 +116,7 @@ public class TransitlogMetricsExporter implements Closeable {
             counts.set(Map.copyOf(result));
             hourlyLastSuccess.set(started);
             hourlySuccess.set(1);
-        } catch (SQLException ex) {
+        } catch (SQLException | RuntimeException ex) {
             hourlySuccess.set(0);
             LOG.error("Transitlog hourly collection failed", ex);
         }
@@ -124,25 +130,33 @@ public class TransitlogMetricsExporter implements Closeable {
             try (var rows = statement.executeQuery(PARTITION_SQL)) {
                 while (rows.next()) {
                     var table = rows.getString("table_name");
-                    if (table == null || result.putIfAbsent(table, rows.getInt("failed")) != null) {
-                        throw new SQLException("Partition status contains a null or duplicate table name");
+                    if (!TABLES.contains(table) || result.containsKey(table)) {
+                        throw new SQLException(
+                                "Partition status contains an unexpected or duplicate table name: " + table);
                     }
+                    var jobId = rows.getObject("jobid");
+                    var active = rows.getObject("active", Boolean.class);
+                    var status = rows.getString("status");
+                    var healthy = jobId != null && Boolean.TRUE.equals(active) && "succeeded".equals(status);
+                    if (!healthy) {
+                        LOG.warn("Partition maintenance unhealthy for {}: jobId={}, active={}, status={}", table, jobId,
+                                active, status);
+                    }
+                    result.put(table, healthy ? 0 : 1);
                 }
             }
-            var previous = partitions.getAndSet(Map.copyOf(result));
-            for (var table : previous.keySet()) {
+            var rowCount = result.size();
+            for (var table : TABLES) {
                 if (!result.containsKey(table)) {
-                    registry.remove(
-                            registry.find("transitlog_partition_maintenance_failed").tag("table_name", table).gauge());
+                    LOG.warn("Partition maintenance status missing for {}", table);
+                    result.put(table, 1);
                 }
             }
-            for (var table : result.keySet()) {
-                Gauge.builder("transitlog_partition_maintenance_failed", partitions,
-                        value -> value.get().getOrDefault(table, 0)).tag("table_name", table).register(registry);
-            }
+            partitions.set(Map.copyOf(result));
+            partitionStatusRows.set(rowCount);
             dailyLastSuccess.set(started);
             dailySuccess.set(1);
-        } catch (SQLException ex) {
+        } catch (SQLException | RuntimeException ex) {
             dailySuccess.set(0);
             LOG.error("Transitlog partition maintenance collection failed", ex);
         }
