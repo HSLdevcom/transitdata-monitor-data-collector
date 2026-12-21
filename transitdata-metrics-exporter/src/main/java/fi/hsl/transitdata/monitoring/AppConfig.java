@@ -3,6 +3,7 @@ package fi.hsl.transitdata.monitoring;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
 import fi.hsl.transitdata.monitoring.mqtt.MqttBrokerConfig;
+import fi.hsl.transitdata.monitoring.transitlog.TransitlogDbConfig;
 
 import java.time.Duration;
 import java.util.List;
@@ -12,7 +13,7 @@ import static com.typesafe.config.ConfigValueType.LIST;
 
 public record AppConfig(int port, List<String> gtfsRtUrls, Duration gtfsRtPollInterval, Duration gtfsRtClientTimeout,
         String mqttClientId, Duration mqttConnectionTimeout, Duration mqttKeepAliveInterval, int mqttQos,
-        List<MqttBrokerConfig> mqttBrokers) {
+        List<MqttBrokerConfig> mqttBrokers, TransitlogDbConfig transitlogDb) {
 
     public static AppConfig parseFrom(String configurationFile) {
         var config = ConfigFactory.parseResources(configurationFile).resolve();
@@ -31,9 +32,10 @@ public record AppConfig(int port, List<String> gtfsRtUrls, Duration gtfsRtPollIn
         var mqttQos = getRequired(config, "mqtt.qos", config::getInt);
         validateMqttQos(mqttQos);
         var mqttBrokers = parseMqttBrokers(config);
+        var transitlogDb = TransitlogDbConfig.parse(config);
 
         return new AppConfig(port, gtfsRtUrls, gtfsRtPollInterval, gtfsRtClientTimeout, mqttClientId,
-                mqttConnectionTimeout, mqttKeepAliveInterval, mqttQos, mqttBrokers);
+                mqttConnectionTimeout, mqttKeepAliveInterval, mqttQos, mqttBrokers, transitlogDb);
     }
 
     private static List<String> parseGtfsRtUrls(Config config) {

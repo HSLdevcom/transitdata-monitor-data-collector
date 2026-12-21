@@ -5,6 +5,7 @@ import fi.hsl.transitdata.monitoring.gtfsrt.GtfsRtMetricsExporter;
 import fi.hsl.transitdata.monitoring.gtfsrt.GtfsRtMetricsRegistry;
 import fi.hsl.transitdata.monitoring.mqtt.MqttListeners;
 import fi.hsl.transitdata.monitoring.mqtt.MqttTopicMonitorListener;
+import fi.hsl.transitdata.monitoring.transitlog.TransitlogMetricsExporter;
 import fi.hsl.transitdata.monitoring.web.HealthEndpoint;
 import fi.hsl.transitdata.monitoring.web.LivenessEndpoint;
 import fi.hsl.transitdata.monitoring.web.MetricsEndpoint;
@@ -43,6 +44,11 @@ public class Main {
 
             var gtfsRtMetricsExporter = createGtfsRtMetricsExporter(config, registry);
             var mqttListeners = createMqttListeners(config, registry);
+            if (config.transitlogDb() != null) {
+                var transitlogExporter = TransitlogMetricsExporter.create(config.transitlogDb(), registry);
+                closeables.add(transitlogExporter);
+                transitlogExporter.start();
+            }
 
             closeables.add(healthEndpoint);
             closeables.add(gtfsRtMetricsExporter);
