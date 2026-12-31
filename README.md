@@ -1,10 +1,35 @@
 # Transitdata Monitor Data Collector
 
-Collects MQTT and Pulsar data and sends it to Azure Monitor so that alerts can monitor the data and alert when needed. Additionally contains two shell script that can be used to query the statistics of all Pulsar topics.
+[![CI/CD](https://github.com/HSLdevcom/transitdata-monitor-data-collector/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/HSLdevcom/transitdata-monitor-data-collector/actions/workflows/ci-cd.yml)
+
+Contains `transitdata-metrics-exporter`, a Java service that exposes Prometheus metrics about MQTT brokers, GTFS-RT feeds and, optionally, the Transitlog database.
+
+The Python collectors that sent custom metrics to Azure Monitor were decommissioned in 2026 and removed from this repository. They are still available in the Git history.
+
+## Endpoints
+
+The service listens on port 8080:
+
+- `/metrics`: Prometheus metrics
+- `/health`: readiness, `200` after startup
+- `/liveness`: liveness, always `200`
+
+## Configuration
+
+| Environment variable | Default | Description |
+|---|---|---|
+| `GTFSRT_URLS` | required | JSON array of GTFS-RT feed URLs |
+| `GTFSRT_POLL_INTERVAL` | `PT30S` | How often the feeds are read, must be longer than the timeout |
+| `GTFSRT_CLIENT_TIMEOUT` | `PT5S` | HTTP timeout |
+| `MQTT_BROKERS` | none | JSON array of `{"address": "tcp://host:1883", "topicFilters": ["/topic/#"]}` |
+| `MQTT_CLIENT_ID` | `transitdata-metrics-exporter-local` | Must be unique for each running instance |
+| `MQTT_CONNECTION_TIMEOUT` | `PT15S` | |
+| `MQTT_KEEP_ALIVE_INTERVAL` | `PT20S` | |
+| `MQTT_QOS` | `0` | 0, 1 or 2 |
 
 ## Transitlog Prometheus metrics
 
-The Java `transitdata-metrics-exporter` can also collect Transitlog PostgreSQL metrics.
+The exporter can also collect Transitlog PostgreSQL metrics.
 Collection is disabled unless all three environment variables are set:
 
 - `TRANSITLOG_JDBC_URL`: PostgreSQL JDBC URL, for example
@@ -35,69 +60,29 @@ unhealthy. Database and collection errors are logged.
 See the dev Transitlog alert deployment instructions in `transitdata-infra` before
 applying the alert rules.
 
-## Run locally
+## Development
 
-Have `.env` file at the project directory containing all of the secret values (you can get secrets from a pulsar-proxy VM from pulsar-dev resource group)
-
-### Run pulsar data collector
-
-To run `pulsar_data_collector.py`, you need to have a tunnel open to pulsar_dev_proxy so that `ADMIN_URL` env variable points to pulsar admin's port.
-
-Also make sure that NAMESPACE value is correct in .env
-
-and then run:
-```
-python3 pulsar_data_collector.py
-```
-
-### Run mqtt data collector
-
-To run `mqtt_data_collector.py`, some of the addresses might require having a tunnel open to pulsar_bastion and then listening through the tunnel.
-
-Example of opening two tunnels into localhost ports 9001 and 9002:
-
-```
-ssh -L 9001:<topic_1_address>:<topic_2_address> -L 9002:<topic_1_address>:<topic_2_address> <pulsar_bastion_private_ip>
-```
-
-and in `.env` file, you need to have topics that require a tunnel configured like so: TOPIC<topic_index>=localhost,<topic_name>,9001
-for those topics that require tunneling.
-
-Now you can run:
-```
-python3 mqtt_data_collector.py
-```
-
-### Run GTFS-RT data collector
-
-Add list of GTFS-RT URLs to an environment variable named `GTFSRT_URLS` and run:
+Requires JDK 25, and Docker for the integration tests. Run the commands in `transitdata-metrics-exporter`:
 
 ```bash
-python3 gtfsrt_data_collector.py
+./mvnw test              # unit tests
+./mvnw verify            # unit and integration tests, builds the jar
+./mvnw spotless:apply    # fix formatting
+docker build -t hsldevcom/transitdata-metrics-exporter .
 ```
 
-## Pulsar shell scripts
+With Colima, set `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock` for the integration tests.
 
-When you run either of these scripts for the first time, the script will install `jq` and/or `curl` utilities if they don't already exist in the environment.
-
-Both scripts use env variables `ADMIN_URL` and `NAMESPACE`. They read environment variables from `.env` file if it exists in the same directory.
-
-Both scripts query dynamically all Pulsar topics in the namespace.
-
-### Selected statistics of all Pulsar topics
+Run locally:
 
 ```bash
-./stats_of_all_topics.sh
+docker run --rm -p 8080:8080 \
+  -e GTFSRT_URLS='["https://example.com/feed"]' \
+  -e MQTT_BROKERS='[{"address": "tcp://mqtt.example.com:1883", "topicFilters": ["/hfp/v2/journey/#"]}]' \
+  hsldevcom/transitdata-metrics-exporter
 ```
-Returns for each topic these selected statistics:
-- msgRateIn
-- msgRateOut
-- storageSize
-- backlogSize
 
-### Pulsar topics with big backlog
+## Releases
 
-```bash
-./topics_with_big_backlog.sh
-```
-Returns backlog sizes of topics whose backlog size is greater than or equal to 1G.
+- A merge to `main` publishes the Docker tags `main`, `edge` and `sha-<commit>`.
+- A Git tag `v<version>` publishes the Docker tag `<version>`.

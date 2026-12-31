@@ -1,0 +1,56 @@
+---
+version: 2
+multi-ecosystem-groups:
+  hsldevcom-infra:
+    schedule:
+      interval: "daily"
+updates:
+  - package-ecosystem: "maven"
+    directory: "/transitdata-metrics-exporter"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 20
+    cooldown:
+      default-days: 30
+      semver-major-days: 90
+      semver-minor-days: 60
+      semver-patch-days: 30
+    groups:
+      dev-all:
+        dependency-type: "development"
+        update-types:
+          - "major"
+          - "minor"
+          - "patch"
+      prod-minor-patch:
+        dependency-type: "production"
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "docker"
+    directory: "/transitdata-metrics-exporter"
+    # HSLdevcom base images go to one PR together with HSLdevcom actions
+    multi-ecosystem-group: "hsldevcom-infra"
+    patterns: ["hsldevcom/*"]
+    schedule:
+      interval: "daily"
+    cooldown:
+      default-days: 30
+    groups:
+      docker-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    multi-ecosystem-group: "hsldevcom-infra"
+    patterns: ["HSLdevcom/*"]
+    schedule:
+      interval: "daily"
+    cooldown:
+      default-days: 30
+    groups:
+      actions-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
